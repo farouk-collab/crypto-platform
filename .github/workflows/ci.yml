@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    name: Lint Python (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.8.4
+      - run: ruff check services
+
+  dbt:
+    name: Transformations dbt (TimescaleDB éphémère)
+    runs-on: ubuntu-latest
+    services:
+      timescaledb:
+        image: timescale/timescaledb:2.17.2-pg16
+        env:
+          POSTGRES_USER: crypto
+          POSTGRES_PASSWORD: crypto
+          POSTGRES_DB: crypto
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U crypto"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Client PostgreSQL
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Appliquer le schéma (couche brute)
+        env:
+          PGPASSWORD: crypto
+        run: |
+          psql -h localhost -U crypto -d crypto -v ON_ERROR_STOP=1 -f db/init/01_schema.sql
+          psql -h localhost -U crypto -d crypto -v ON_ERROR_STOP=1 -f db/init/02_klines.sql
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install dbt-postgres==1.9.0
+      - name: dbt build
+        working-directory: transform/dbt
+        env:
+          PG_HOST: localhost
+          PG_USER: crypto
+          PG_PASSWORD: crypto
+          PG_DB: crypto
+          DBT_PROFILES_DIR: .
+        run: dbt build
+
+  docker-build:
+    name: Build des images Docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t cp-ingestion services/ingestion
+      - run: docker build -t cp-api services/api
+      - run: docker build -t cp-dashboard services/dashboard
+      - run: docker build -t cp-dbt transform/dbt
+      - run: docker build -t cp-mlflow services/mlflow
+      - run: docker build -t cp-airflow orchestration/airflow
+
+  k8s-validate:
+    name: Validation des manifestes Kubernetes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer kustomize
+        run: |
+          curl -sSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.5.0/kustomize_v5.5.0_linux_amd64.tar.gz" | tar xz
+          sudo mv kustomize /usr/local/bin/
+      - name: Installer kubeconform
+        run: |
+          curl -sSL "https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz" | tar xz
+          sudo mv kubeconform /usr/local/bin/
+      - name: Rendre et valider
+        run: |
+          kustomize build --load-restrictor LoadRestrictionsNone k8s/base \
+            | kubeconform -strict -summary -ignore-missing-schemas

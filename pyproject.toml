@@ -1,0 +1,7 @@
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+# Erreurs réelles (syntaxe + pyflakes) : pas de bruit de style qui bloquerait la CI.
+select = ["E9", "F"]

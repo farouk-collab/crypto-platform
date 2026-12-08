@@ -1,0 +1,23 @@
+# Transformation dbt quotidienne (marts) — équivalent K8s du dbt lancé en Compose.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: dbt-build
+spec:
+  schedule: "15 2 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: dbt
+              image: crypto-platform/dbt:latest
+              imagePullPolicy: IfNotPresent
+              args: ["build"]
+              env:
+                - { name: PG_HOST, value: "timescaledb" }
+              envFrom:
+                - secretRef: { name: platform-secrets }

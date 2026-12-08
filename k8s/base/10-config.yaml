@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+data:
+  SYMBOLS: "BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT"
+  TRADES_TOPIC: "market.trades"
+  KAFKA_BOOTSTRAP: "kafka:9092"
+  BACKFILL_INTERVAL: "1m"
+  BACKFILL_DAYS: "2"
+  ML_HORIZON: "15"
+---
+# Secret de démonstration (identifiants non sensibles). En production : External Secrets / SOPS.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-secrets
+type: Opaque
+stringData:
+  POSTGRES_USER: crypto
+  POSTGRES_PASSWORD: crypto
+  POSTGRES_DB: crypto
+  PG_USER: crypto
+  PG_PASSWORD: crypto
+  PG_DB: crypto
+  PG_DSN: "postgresql://crypto:crypto@timescaledb:5432/crypto"
+  PG_SA_DSN: "postgresql+psycopg2://crypto:crypto@timescaledb:5432/crypto"

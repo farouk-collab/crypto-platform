@@ -1,0 +1,27 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: crypto
+
+resources:
+  - 00-namespace.yaml
+  - 10-config.yaml
+  - 20-timescaledb.yaml
+  - 30-kafka.yaml
+  - 40-ingestion.yaml
+  - 45-transform.yaml
+  - 50-api.yaml
+  - 60-dashboard.yaml
+
+# Schéma SQL de la couche brute, monté dans TimescaleDB à l'initialisation.
+# Nécessite --load-restrictor LoadRestrictionsNone (le schéma vit dans db/init, source unique).
+configMapGenerator:
+  - name: db-init
+    files:
+      - ../../db/init/01_schema.sql
+      - ../../db/init/02_klines.sql
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: crypto-platform
+    includeSelectors: false
