@@ -43,7 +43,7 @@ Binance WebSocket ──► Producteur ──► Kafka ──► Consommateur �
 ## Feuille de route
 
 - [x] **P1 — Ingestion temps réel** : producteur → Kafka → consommateur → TimescaleDB (idempotent, « au moins une fois » + dédoublonnage).
-- [ ] **P2 — Backfill historique** (API REST Binance) + orchestration **Airflow**.
+- [x] **P2 — Backfill historique** (API REST Binance, bougies OHLCV) + orchestration **Airflow** (DAG quotidien incrémental).
 - [ ] **P3 — dbt** : staging → marts (OHLCV, indicateurs techniques) + tests qualité.
 - [ ] **P4 — ML + MLflow** : features, entraînement, registre, backtest honnête, détection de dérive.
 - [ ] **P5 — API FastAPI** : prix live, indicateurs, dernières prédictions (REST + WebSocket).

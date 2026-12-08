@@ -4,6 +4,22 @@
 
 name: crypto-platform
 
+# Configuration commune aux services Airflow (profil "orchestration").
+x-airflow-common: &airflow-common
+  build: ./orchestration/airflow
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db:5432/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__WEBSERVER__SECRET_KEY: crypto-platform-dev
+    AIRFLOW__CORE__FERNET_KEY: ""
+  volumes:
+    - ./orchestration/airflow/dags:/opt/airflow/dags:ro
+    - ./services/ingestion:/opt/airflow/ingestion:ro
+    - airflow-logs:/opt/airflow/logs
+  profiles: ["orchestration"]
+
 services:
   # --- Bus d'événements : Kafka en mode KRaft (sans Zookeeper) ---
   kafka:
@@ -103,6 +119,77 @@ services:
       FLUSH_SECONDS: ${FLUSH_SECONDS}
     restart: unless-stopped
 
+  # --- Backfill historique à la demande : REST Binance → TimescaleDB ---
+  # Usage : docker compose run --rm backfill
+  backfill:
+    build: ./services/ingestion
+    container_name: cp-backfill
+    profiles: ["tools"]
+    command: python backfill_klines.py
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    environment:
+      SYMBOLS: ${SYMBOLS}
+      PG_DSN: ${PG_DSN}
+      BACKFILL_INTERVAL: ${BACKFILL_INTERVAL:-1m}
+      BACKFILL_DAYS: ${BACKFILL_DAYS:-7}
+
+  # --- Orchestration : Airflow (profil "orchestration") ---
+  airflow-db:
+    image: postgres:16-alpine
+    container_name: cp-airflow-db
+    profiles: ["orchestration"]
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: cp-airflow-init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - airflow db migrate && airflow users create --username admin --password admin --firstname Ayinde --lastname Salami --role Admin --email admin@example.com || true
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+    restart: "no"
+
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: cp-airflow-web
+    command: airflow webserver
+    ports:
+      - "8088:8080"
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: cp-airflow-sched
+    command: airflow scheduler
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
 volumes:
   kafka-data:
   timescale-data:
+  airflow-db-data:
+  airflow-logs:
