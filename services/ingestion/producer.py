@@ -22,7 +22,7 @@ producer = Producer(
     {
         "bootstrap.servers": BOOTSTRAP,
         "linger.ms": 50,
-        "compression.type": "lz4",
+        "compression.type": "gzip",
         "enable.idempotence": True,
         "acks": "all",
         "client.id": "crypto-ingestion",

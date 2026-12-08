@@ -46,7 +46,7 @@ Binance WebSocket ──► Producteur ──► Kafka ──► Consommateur �
 - [x] **P2 — Backfill historique** (API REST Binance, bougies OHLCV) + orchestration **Airflow** (DAG quotidien incrémental).
 - [x] **P3 — dbt** : staging → marts (OHLCV, indicateurs techniques, flux d'ordres) + tests qualité.
 - [x] **P4 — ML + MLflow** : features (marts dbt), split temporel sans fuite, comparaison à une référence naïve, tracking + registre MLflow. *Résultat honnête : pas d'edge sur la direction à 15 min (marché ~efficient) — la valeur est la rigueur du pipeline.*
-- [ ] **P5 — API FastAPI** : prix live, indicateurs, dernières prédictions (REST + WebSocket).
+- [x] **P5 — API FastAPI** : REST (prix, OHLCV, indicateurs, flux, prédiction depuis le registre MLflow), **WebSocket** live (Kafka → clients), `/metrics` Prometheus, doc `/docs`.
 - [ ] **P6 — Dashboard React** live + **Grafana/Prometheus** (monitoring).
 - [ ] **P7 — Kubernetes** (Deployments, Services, HPA, Ingress) + **CI/CD** + diagrammes.
 
