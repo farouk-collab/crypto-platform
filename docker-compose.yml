@@ -1,0 +1,108 @@
+# Plateforme crypto temps réel — stack de développement.
+# Phase 1 : ingestion (Binance → Kafka → TimescaleDB). Les phases suivantes
+# (Airflow, dbt, ML, API, dashboard, monitoring) s'ajouteront via des profiles.
+
+name: crypto-platform
+
+services:
+  # --- Bus d'événements : Kafka en mode KRaft (sans Zookeeper) ---
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: cp-kafka
+    ports:
+      - "19092:19092" # accès depuis l'hôte (ex. outils locaux)
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:19092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 3
+      CLUSTER_ID: crypto-platform-cluster-01
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  # --- Interface web d'inspection de Kafka ---
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    container_name: cp-kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: crypto-platform
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: "true"
+
+  # --- Entrepôt séries temporelles : TimescaleDB (PostgreSQL + extension) ---
+  timescaledb:
+    image: timescale/timescaledb:2.17.2-pg16
+    container_name: cp-timescaledb
+    ports:
+      - "5433:5432" # 5433 côté hôte pour ne pas gêner un Postgres local
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-crypto}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-crypto}
+      POSTGRES_DB: ${POSTGRES_DB:-crypto}
+    volumes:
+      - timescale-data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-crypto} -d ${POSTGRES_DB:-crypto}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  # --- Producteur : Binance WebSocket → Kafka ---
+  producer:
+    build: ./services/ingestion
+    container_name: cp-producer
+    command: python producer.py
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      SYMBOLS: ${SYMBOLS}
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP}
+      TRADES_TOPIC: ${TRADES_TOPIC}
+    restart: unless-stopped
+
+  # --- Consommateur : Kafka → TimescaleDB ---
+  consumer:
+    build: ./services/ingestion
+    container_name: cp-consumer
+    command: python consumer.py
+    depends_on:
+      kafka:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP}
+      TRADES_TOPIC: ${TRADES_TOPIC}
+      PG_DSN: ${PG_DSN}
+      CONSUMER_GROUP: ${CONSUMER_GROUP}
+      BATCH_SIZE: ${BATCH_SIZE}
+      FLUSH_SECONDS: ${FLUSH_SECONDS}
+    restart: unless-stopped
+
+volumes:
+  kafka-data:
+  timescale-data:
