@@ -72,14 +72,20 @@ async def _broadcaster():
 
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.model = _load_model()
-    task = asyncio.create_task(_broadcaster())
+    # Chargement du modèle en tâche de fond : ne bloque pas le démarrage si MLflow est absent.
+    app.state.model = None
+
+    async def _load():
+        app.state.model = await asyncio.to_thread(_load_model)
+
+    tasks = [asyncio.create_task(_load()), asyncio.create_task(_broadcaster())]
     try:
         yield
     finally:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        for t in tasks:
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await t
 
 
 app = FastAPI(title="Crypto Platform API", version="1.0.0", lifespan=lifespan)
