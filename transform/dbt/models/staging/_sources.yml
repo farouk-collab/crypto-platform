@@ -1,0 +1,11 @@
+version: 2
+
+sources:
+  - name: raw
+    description: "Couche brute alimentée par l'ingestion (Kafka → TimescaleDB) et le backfill REST."
+    schema: raw
+    tables:
+      - name: trades
+        description: "Trades bruts Binance (une ligne par transaction)."
+      - name: klines
+        description: "Bougies OHLCV brutes (backfill REST)."

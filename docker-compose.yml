@@ -135,6 +135,24 @@ services:
       BACKFILL_INTERVAL: ${BACKFILL_INTERVAL:-1m}
       BACKFILL_DAYS: ${BACKFILL_DAYS:-7}
 
+  # --- Transformation : dbt (profil "transform", à la demande) ---
+  # Usage : docker compose run --rm dbt build
+  dbt:
+    build: ./transform/dbt
+    container_name: cp-dbt
+    profiles: ["transform"]
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    environment:
+      PG_HOST: timescaledb
+      PG_USER: ${POSTGRES_USER:-crypto}
+      PG_PASSWORD: ${POSTGRES_PASSWORD:-crypto}
+      PG_DB: ${POSTGRES_DB:-crypto}
+    volumes:
+      - ./transform/dbt:/dbt
+    working_dir: /dbt
+
   # --- Orchestration : Airflow (profil "orchestration") ---
   airflow-db:
     image: postgres:16-alpine

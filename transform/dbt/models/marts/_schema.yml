@@ -1,0 +1,28 @@
+version: 2
+
+models:
+  - name: fct_ohlcv
+    description: "OHLCV 1 minute canonique, une ligne par (symbole, minute)."
+    columns:
+      - name: symbol
+        tests: [not_null]
+      - name: open_time
+        tests: [not_null]
+      - name: close
+        tests: [not_null]
+
+  - name: fct_indicators
+    description: "Indicateurs techniques par paire (SMA, Bollinger, volatilité, RSI 14)."
+    columns:
+      - name: symbol
+        tests: [not_null]
+      - name: open_time
+        tests: [not_null]
+
+  - name: fct_trade_flow
+    description: "Flux d'ordres par minute (volumes preneur acheteur/vendeur) issus des trades."
+    columns:
+      - name: symbol
+        tests: [not_null]
+      - name: minute
+        tests: [not_null]

@@ -1,0 +1,12 @@
+crypto:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('PG_HOST', 'timescaledb') }}"
+      port: 5432
+      user: "{{ env_var('PG_USER', 'crypto') }}"
+      password: "{{ env_var('PG_PASSWORD', 'crypto') }}"
+      dbname: "{{ env_var('PG_DB', 'crypto') }}"
+      schema: analytics
+      threads: 4
