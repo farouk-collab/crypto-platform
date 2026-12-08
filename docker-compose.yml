@@ -153,6 +153,48 @@ services:
       - ./transform/dbt:/dbt
     working_dir: /dbt
 
+  # --- MLOps : serveur de suivi MLflow (profil "ml") ---
+  mlflow:
+    build: ./services/mlflow
+    container_name: cp-mlflow
+    profiles: ["ml"]
+    command:
+      - /bin/sh
+      - -c
+      - mlflow server --host 0.0.0.0 --port 5000
+        --backend-store-uri postgresql+psycopg2://${POSTGRES_USER:-crypto}:${POSTGRES_PASSWORD:-crypto}@timescaledb:5432/mlflow
+        --artifacts-destination /mlflow/artifacts --serve-artifacts
+    ports:
+      - "5500:5000"
+    volumes:
+      - mlflow-artifacts:/mlflow/artifacts
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    restart: unless-stopped
+
+  # --- Entraînement ML à la demande (profil "ml") : docker compose run --rm ml-train ---
+  ml-train:
+    build: ./services/ml
+    container_name: cp-ml-train
+    profiles: ["ml"]
+    command: python train.py
+    depends_on:
+      mlflow:
+        condition: service_healthy
+      timescaledb:
+        condition: service_healthy
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      PG_SA_DSN: postgresql+psycopg2://${POSTGRES_USER:-crypto}:${POSTGRES_PASSWORD:-crypto}@timescaledb:5432/crypto
+      ML_HORIZON: ${ML_HORIZON:-15}
+
   # --- Orchestration : Airflow (profil "orchestration") ---
   airflow-db:
     image: postgres:16-alpine
@@ -211,3 +253,4 @@ volumes:
   timescale-data:
   airflow-db-data:
   airflow-logs:
+  mlflow-artifacts:
