@@ -47,7 +47,7 @@ Binance WebSocket ──► Producteur ──► Kafka ──► Consommateur �
 - [x] **P3 — dbt** : staging → marts (OHLCV, indicateurs techniques, flux d'ordres) + tests qualité.
 - [x] **P4 — ML + MLflow** : features (marts dbt), split temporel sans fuite, comparaison à une référence naïve, tracking + registre MLflow. *Résultat honnête : pas d'edge sur la direction à 15 min (marché ~efficient) — la valeur est la rigueur du pipeline.*
 - [x] **P5 — API FastAPI** : REST (prix, OHLCV, indicateurs, flux, prédiction depuis le registre MLflow), **WebSocket** live (Kafka → clients), `/metrics` Prometheus, doc `/docs`.
-- [ ] **P6 — Dashboard React** live + **Grafana/Prometheus** (monitoring).
+- [x] **P6 — Dashboard React** live (chandeliers, prix WebSocket, indicateurs, prédiction) + **Prometheus/Grafana** (monitoring de l'API).
 - [ ] **P7 — Kubernetes** (Deployments, Services, HPA, Ingress) + **CI/CD** + diagrammes.
 
 ## Démarrage rapide (Phase 1)
