@@ -8,6 +8,13 @@ Plateforme de données de bout en bout sur le marché crypto : **ingestion temps
 > Binance) ; l'objectif est la **rigueur de la plateforme**, pas la spéculation : la partie
 > ML est une tâche cadrée, évaluée honnêtement (backtest + référence), sans promesse de gain.
 
+## Démo
+
+[![Démo vidéo du dashboard (cliquer pour lire)](docs/demo/poster.jpg)](docs/demo/demo.mp4)
+
+*Vidéo de 1 min 17 ([docs/demo/demo.mp4](docs/demo/demo.mp4)) : vue d'ensemble multi-paires, chandeliers + indicateurs +
+RSI, prédiction MLflow, flux d'ordres, explorateur API et santé système — données Binance en direct.*
+
 ## Architecture
 
 ```mermaid
