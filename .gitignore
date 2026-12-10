@@ -18,3 +18,8 @@ mlruns/
 .DS_Store
 .idea/
 .vscode/
+
+# dbt : artefacts générés à chaque exécution
+transform/dbt/target/
+transform/dbt/logs/
+transform/dbt/dbt_packages/
