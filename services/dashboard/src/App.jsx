@@ -1,225 +1,165 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createChart } from "lightweight-charts";
+import { useEffect, useMemo, useState } from "react";
+import { base, fmt, getJSON } from "./api.js";
+import Overview, { COLORS } from "./Overview.jsx";
+import Market from "./Market.jsx";
+import Flow from "./Flow.jsx";
+import Explorer from "./Explorer.jsx";
+import Health from "./Health.jsx";
 
-const API = "/api";
-const fmt = (v) => {
-  if (v == null || Number.isNaN(v)) return "—";
-  const d = v >= 1000 ? 2 : v >= 1 ? 3 : 5;
-  return v.toLocaleString("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d });
+// Icônes SVG inline (pas de CDN : compatible CSP stricte).
+const I = {
+  overview: "M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z",
+  market: "M4 19V9m0 0V5m0 4h3M10 21V11m0 0V3m0 8h3M16 19v-6m0 0V7m0 6h3",
+  flow: "M3 12h4l3-8 4 16 3-8h4",
+  api: "M8 6l-6 6 6 6M16 6l6 6-6 6M14 4l-4 16",
+  health: "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z",
 };
-const sec = (iso) => Math.floor(Date.parse(iso) / 1000);
+const Icon = ({ d }) => (
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+);
 
-async function getJSON(path) {
-  const r = await fetch(`${API}${path}`);
-  if (!r.ok) throw new Error(`${path} → ${r.status}`);
-  return r.json();
-}
+const TABS = [
+  { id: "accueil", label: "Vue d'ensemble", icon: I.overview, sub: "Toutes les paires en un coup d'œil" },
+  { id: "marche", label: "Marché", icon: I.market, sub: "Chandeliers, indicateurs et flux live" },
+  { id: "flux", label: "Flux d'ordres", icon: I.flow, sub: "Pression acheteuse et vendeuse par minute" },
+  { id: "api", label: "Explorateur API", icon: I.api, sub: "Tester les endpoints REST en direct" },
+  { id: "sante", label: "Santé système", icon: I.health, sub: "Disponibilité, latences et fraîcheur des données" },
+];
 
-/** Graphique en chandeliers + moyenne mobile, mis à jour en direct. */
-function Chart({ symbol, candles, livePoint }) {
-  const ref = useRef(null);
-  const chartRef = useRef(null);
-  const candleRef = useRef(null);
-  const smaRef = useRef(null);
-
-  useEffect(() => {
-    const chart = createChart(ref.current, {
-      autoSize: true,
-      layout: { background: { color: "transparent" }, textColor: "#94a3b8", fontFamily: "JetBrains Mono, monospace" },
-      grid: { vertLines: { color: "rgba(148,163,184,0.06)" }, horzLines: { color: "rgba(148,163,184,0.06)" } },
-      timeScale: { timeVisible: true, secondsVisible: false, borderColor: "rgba(148,163,184,0.15)" },
-      rightPriceScale: { borderColor: "rgba(148,163,184,0.15)" },
-      crosshair: { mode: 0 },
-    });
-    const candle = chart.addCandlestickSeries({
-      upColor: "#2dd4bf", downColor: "#f43f5e", borderVisible: false,
-      wickUpColor: "#2dd4bf", wickDownColor: "#f43f5e",
-    });
-    const sma = chart.addLineSeries({ color: "#5eead4", lineWidth: 2, priceLineVisible: false, lastValueVisible: false });
-    chartRef.current = chart;
-    candleRef.current = candle;
-    smaRef.current = sma;
-    return () => chart.remove();
-  }, []);
-
-  // Chargement d'une nouvelle paire.
-  useEffect(() => {
-    if (!candleRef.current || !candles.length) return;
-    candleRef.current.setData(candles);
-    // SMA 20 simple côté client pour l'habillage du graphique.
-    const sma = [];
-    for (let i = 19; i < candles.length; i++) {
-      const avg = candles.slice(i - 19, i + 1).reduce((s, c) => s + c.close, 0) / 20;
-      sma.push({ time: candles[i].time, value: avg });
-    }
-    smaRef.current.setData(sma);
-    chartRef.current.timeScale().fitContent();
-  }, [symbol, candles]);
-
-  // Mise à jour live de la dernière bougie.
-  useEffect(() => {
-    if (!livePoint || !candleRef.current) return;
-    candleRef.current.update(livePoint);
-  }, [livePoint]);
-
-  return <div className="chart" ref={ref} />;
-}
+const tabFromHash = () => {
+  const h = location.hash.slice(1);
+  return TABS.some((t) => t.id === h) ? h : "accueil";
+};
 
 export default function App() {
+  const [tab, setTab] = useState(tabFromHash);
   const [symbols, setSymbols] = useState([]);
   const [active, setActive] = useState(null);
   const [prices, setPrices] = useState({}); // {SYM: {price, prev}}
-  const [candles, setCandles] = useState([]);
-  const [livePoint, setLivePoint] = useState(null);
-  const [indic, setIndic] = useState(null);
-  const [pred, setPred] = useState(null);
   const [wsOk, setWsOk] = useState(false);
-  const lastCandle = useRef(null);
+  const [rate, setRate] = useState(0);
+  // Bus d'événements : chaque trade du WebSocket est rediffusé aux écrans qui écoutent.
+  const trades = useMemo(() => new EventTarget(), []);
 
-  // Paires + prix initiaux.
+  useEffect(() => {
+    const onHash = () => setTab(tabFromHash());
+    addEventListener("hashchange", onHash);
+    return () => removeEventListener("hashchange", onHash);
+  }, []);
+
   useEffect(() => {
     getJSON("/symbols").then((d) => {
       setSymbols(d.symbols);
       setActive((a) => a ?? d.symbols[0]);
-    });
+    }).catch(() => {});
     getJSON("/prices/latest").then((rows) => {
       const m = {};
       rows.forEach((r) => (m[r.symbol] = { price: r.price, prev: r.price }));
       setPrices(m);
-    });
+    }).catch(() => {});
   }, []);
 
-  // WebSocket live (tous symboles pour le bandeau ; bougie live pour l'actif).
   useEffect(() => {
     const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/trades`;
-    let ws, stop = false;
+    let ws, stop = false, count = 0;
+    // Les prix sont regroupés et rendus 4 fois par seconde (le flux peut dépasser 100 trades/s).
+    let pending = {};
+    const flush = setInterval(() => {
+      if (!Object.keys(pending).length) return;
+      const batch = pending; pending = {};
+      setPrices((p) => {
+        const n = { ...p };
+        for (const [s, price] of Object.entries(batch)) n[s] = { price, prev: p[s]?.price ?? price };
+        return n;
+      });
+    }, 250);
+    const meter = setInterval(() => { setRate(count); count = 0; }, 1000);
     const connect = () => {
       ws = new WebSocket(url);
       ws.onopen = () => setWsOk(true);
       ws.onclose = () => { setWsOk(false); if (!stop) setTimeout(connect, 2000); };
       ws.onmessage = (e) => {
         const t = JSON.parse(e.data);
-        setPrices((p) => ({ ...p, [t.symbol]: { price: t.price, prev: p[t.symbol]?.price ?? t.price } }));
-        if (t.symbol === active && lastCandle.current) {
-          const minute = Math.floor(t.trade_time / 60000) * 60;
-          const last = lastCandle.current;
-          let next;
-          if (minute === last.time) {
-            next = { time: minute, open: last.open, high: Math.max(last.high, t.price), low: Math.min(last.low, t.price), close: t.price };
-          } else if (minute > last.time) {
-            next = { time: minute, open: t.price, high: t.price, low: t.price, close: t.price };
-          } else return;
-          lastCandle.current = next;
-          setLivePoint(next);
-        }
+        count++;
+        pending[t.symbol] = t.price;
+        trades.dispatchEvent(new CustomEvent("trade", { detail: t }));
       };
     };
     connect();
-    return () => { stop = true; ws && ws.close(); };
-  }, [active]);
+    return () => { stop = true; clearInterval(flush); clearInterval(meter); ws && ws.close(); };
+  }, [trades]);
 
-  // Données de la paire active.
-  useEffect(() => {
-    if (!active) return;
-    let alive = true;
-    getJSON(`/ohlcv/${active}?limit=240`).then((rows) => {
-      if (!alive) return;
-      const c = rows.map((r) => ({ time: sec(r.open_time), open: r.open, high: r.high, low: r.low, close: r.close }));
-      // Dédoublonnage/tri de sécurité pour lightweight-charts.
-      const uniq = [...new Map(c.map((x) => [x.time, x])).values()].sort((a, b) => a.time - b.time);
-      setCandles(uniq);
-      lastCandle.current = uniq[uniq.length - 1] ?? null;
-    });
-    const loadSide = () => {
-      getJSON(`/indicators/${active}?limit=1`).then((r) => alive && setIndic(r[r.length - 1] ?? null));
-      getJSON(`/prediction/${active}`).then((r) => alive && setPred(r)).catch(() => alive && setPred(null));
-    };
-    loadSide();
-    const id = setInterval(loadSide, 15000);
-    return () => { alive = false; clearInterval(id); };
-  }, [active]);
-
-  const change = useMemo(() => {
-    if (candles.length < 2) return null;
-    const a = candles[0].open, b = prices[active]?.price ?? candles[candles.length - 1].close;
-    return ((b - a) / a) * 100;
-  }, [candles, prices, active]);
-
-  const livePrice = prices[active]?.price;
+  const go = (id) => { location.hash = id; };
+  const open = (s) => { setActive(s); go("marche"); };
+  const current = TABS.find((t) => t.id === tab);
+  const pickSymbol = tab === "marche" || tab === "flux";
 
   return (
-    <div className="app">
-      <header className="top">
+    <div className="shell">
+      <aside className="sidebar">
         <div className="brand">
           <span className="logo">◆</span>
-          <div>
-            <h1>Crypto Platform</h1>
-            <p>Tableau de bord temps réel · Binance → Kafka → TimescaleDB</p>
-          </div>
+          <div className="bname"><b>Crypto Platform</b><small>Data · MLOps</small></div>
         </div>
-        <div className="links">
-          <span className={`dot ${wsOk ? "on" : "off"}`} />{wsOk ? "Live" : "Reconnexion…"}
-          <a href={`http://${location.hostname}:8000/docs`} target="_blank" rel="noreferrer">API</a>
-        </div>
-      </header>
-
-      <div className="tickers">
-        {symbols.map((s) => {
-          const p = prices[s];
-          const up = p && p.price >= p.prev;
-          return (
-            <button key={s} className={`ticker ${s === active ? "sel" : ""}`} onClick={() => setActive(s)}>
-              <span className="sym">{s.replace("USDT", "")}<em>/USDT</em></span>
-              <span className={`px ${up ? "up" : "down"}`}>{p ? fmt(p.price) : "—"}</span>
+        <nav>
+          {TABS.map((t) => (
+            <button key={t.id} className={`nav ${tab === t.id ? "on" : ""}`} onClick={() => go(t.id)} title={t.label}>
+              <Icon d={t.icon} /><span>{t.label}</span>
             </button>
-          );
-        })}
-      </div>
+          ))}
+        </nav>
+        <div className="sidefoot">
+          <div className="live"><span className={`dot ${wsOk ? "on" : "off"}`} />{wsOk ? "Flux live" : "Reconnexion…"}</div>
+          <small>{rate} trades/s</small>
+          <a href={`http://${location.hostname}:8000/docs`} target="_blank" rel="noreferrer">Swagger ↗</a>
+        </div>
+      </aside>
 
-      <div className="grid">
-        <section className="card chartcard">
-          <div className="chead">
-            <div>
-              <h2>{active?.replace("USDT", "")} <em>/USDT</em></h2>
-              <span className="big">{fmt(livePrice)}</span>
-              {change != null && <span className={`chg ${change >= 0 ? "up" : "down"}`}>{change >= 0 ? "▲" : "▼"} {Math.abs(change).toFixed(2)} %</span>}
+      <div className="content">
+        <div className="marquee" aria-label="Prix en direct">
+          <div className="track">
+            {[0, 1].map((k) => (
+              <div className="run" key={k} aria-hidden={k === 1}>
+                {symbols.map((s) => {
+                  const p = prices[s];
+                  const up = p && p.price >= p.prev;
+                  return (
+                    <span key={s} className="tick">
+                      <i style={{ background: COLORS[s] }} />{base(s)}
+                      <b className={up ? "up" : "down"}>{p ? fmt(p.price) : "—"}</b>
+                      <em className={up ? "up" : "down"}>{up ? "▲" : "▼"}</em>
+                    </span>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <header className="pagehead">
+          <div>
+            <h1>{current.label}</h1>
+            <p>{current.sub}</p>
+          </div>
+          {pickSymbol && (
+            <div className="seg symseg">
+              {symbols.map((s) => (
+                <button key={s} className={s === active ? "on" : ""} onClick={() => setActive(s)}>{base(s)}</button>
+              ))}
             </div>
-            <span className="muted">bougies 1 min · SMA 20</span>
-          </div>
-          <Chart symbol={active} candles={candles} livePoint={livePoint} />
-        </section>
+          )}
+        </header>
 
-        <aside className="side">
-          <div className="card">
-            <h3>Prédiction direction · 15 min</h3>
-            {pred ? (
-              <>
-                <div className="pred">
-                  <span className={`dir ${pred.direction === "up" ? "up" : "down"}`}>{pred.direction === "up" ? "Hausse" : "Baisse"}</span>
-                  <span className="prob">{(pred.prob_up * 100).toFixed(1)} % ↑</span>
-                </div>
-                <div className="bar"><div className="fill" style={{ width: `${pred.prob_up * 100}%` }} /></div>
-                <p className="disc">{pred.disclaimer}</p>
-              </>
-            ) : <p className="muted">Modèle indisponible (profil ml).</p>}
-          </div>
+        <main>
+          {tab === "accueil" && symbols.length > 0 && <Overview symbols={symbols} prices={prices} onOpen={open} />}
+          {tab === "marche" && active && <Market symbol={active} prices={prices} trades={trades} />}
+          {tab === "flux" && active && <Flow symbol={active} />}
+          {tab === "api" && symbols.length > 0 && <Explorer symbols={symbols} />}
+          {tab === "sante" && symbols.length > 0 && <Health symbols={symbols} />}
+        </main>
 
-          <div className="card">
-            <h3>Indicateurs</h3>
-            {indic ? (
-              <ul className="stats">
-                <li><span>RSI 14</span><b className={indic.rsi_14 > 70 ? "down" : indic.rsi_14 < 30 ? "up" : ""}>{indic.rsi_14?.toFixed(1)}</b></li>
-                <li><span>SMA 20</span><b>{fmt(indic.sma_20)}</b></li>
-                <li><span>SMA 50</span><b>{fmt(indic.sma_50)}</b></li>
-                <li><span>Bollinger haut</span><b>{fmt(indic.bb_upper)}</b></li>
-                <li><span>Bollinger bas</span><b>{fmt(indic.bb_lower)}</b></li>
-                <li><span>Volatilité 20</span><b>{(indic.volatility_20 * 100)?.toFixed(3)} %</b></li>
-              </ul>
-            ) : <p className="muted">Chargement…</p>}
-          </div>
-        </aside>
+        <footer className="foot">Binance → Kafka → TimescaleDB → dbt → FastAPI → React · projet de démonstration Data Engineering / MLOps</footer>
       </div>
-      <footer className="foot">Projet de démonstration Data Engineering / MLOps — données réelles, finalité pédagogique.</footer>
     </div>
   );
 }
