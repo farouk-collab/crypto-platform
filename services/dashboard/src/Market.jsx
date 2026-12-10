@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createChart } from "lightweight-charts";
-import { base, chartTheme, compact, fmt, getJSON, sec } from "./api.js";
+import { TZ, base, chartTheme, compact, fmt, getJSON, sec } from "./api.js";
 
 const RANGES = [
   { n: 60, label: "1 h" },
@@ -45,11 +45,13 @@ function Charts({ candles, indic, livePoint, show }) {
     rsi.priceScale("right").applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 }, minimumWidth: 80 });
     main.priceScale("right").applyOptions({ minimumWidth: 80 });
 
-    // Synchronisation des deux échelles de temps.
+    // Synchronisation des deux échelles par l'heure (les séries n'ont pas le même nombre de points).
     let syncing = false;
-    const link = (a, b) => a.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+    const link = (a, b) => a.timeScale().subscribeVisibleTimeRangeChange((r) => {
       if (syncing || !r) return;
-      syncing = true; b.timeScale().setVisibleLogicalRange(r); syncing = false;
+      syncing = true;
+      try { b.timeScale().setVisibleRange(r); } catch { /* série vide */ }
+      syncing = false;
     });
     link(main, rsi); link(rsi, main);
     return () => { main.remove(); rsi.remove(); };
@@ -67,7 +69,10 @@ function Charts({ candles, indic, livePoint, show }) {
     c.bbL.setData(show.bb ? pick("bb_lower") : []);
     c.rsiLine.setData(pick("rsi_14"));
     c.main.timeScale().fitContent();
-    c.rsi.timeScale().fitContent();
+    requestAnimationFrame(() => {
+      const r = c.main.timeScale().getVisibleRange();
+      if (r) try { c.rsi.timeScale().setVisibleRange(r); } catch { /* RSI pas encore chargé */ }
+    });
   }, [candles, indic, show]);
 
   useEffect(() => {
@@ -102,7 +107,7 @@ export default function Market({ symbol, prices, trades }) {
       setTape((p) => [t, ...p].slice(0, 14));
       const last = lastCandle.current;
       if (!last) return;
-      const minute = Math.floor(t.trade_time / 60000) * 60;
+      const minute = Math.floor(t.trade_time / 60000) * 60 + TZ;
       let next;
       if (minute === last.time) {
         next = { ...last, high: Math.max(last.high, t.price), low: Math.min(last.low, t.price), close: t.price };

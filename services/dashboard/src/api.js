@@ -18,7 +18,9 @@ export const compact = (v, digits = 2) =>
     ? "—"
     : v.toLocaleString("fr-FR", { notation: "compact", maximumFractionDigits: digits });
 
-export const sec = (iso) => Math.floor(Date.parse(iso) / 1000);
+// lightweight-charts affiche les horodatages en UTC : on les décale pour afficher l'heure locale.
+export const TZ = -new Date().getTimezoneOffset() * 60;
+export const sec = (iso) => Math.floor(Date.parse(iso) / 1000) + TZ;
 
 export const base = (s) => s?.replace("USDT", "");
 
